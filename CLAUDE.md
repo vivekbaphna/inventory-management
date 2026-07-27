@@ -1,74 +1,134 @@
 # CLAUDE.md
 
-Factory Inventory Management System Demo with GitHub integration - Full-stack application with Vue 3 frontend, Python FastAPI backend, and in-memory mock data (no database).
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Factory Inventory Management System — Vue 3 frontend, Python FastAPI backend, in-memory mock data (no database).
 
 ## Critical Tool Usage Rules
 
 ### Subagents
-Use the Task tool with these specialized subagents for appropriate tasks:
-
-- **vue-expert**: Use for Vue 3 frontend features, UI components, styling, and client-side functionality
-  - Examples: Creating components, fixing reactivity issues, performance optimization, complex state management
-  - **MANDATORY RULE: ANY time you need to create or significantly modify a .vue file, you MUST delegate to vue-expert**
-- **code-reviewer**: Use after writing significant code to review quality and best practices
-- **Explore**: Use for understanding codebase structure, searching for patterns, or answering questions about how components work
-- **general-purpose**: Use for complex multi-step tasks or when other agents don't fit
+- **vue-expert**: MANDATORY for any `.vue` file creation or significant modification
+- **code-reviewer**: Use after writing significant code
+- **Explore**: Use for codebase exploration and pattern searches
+- **general-purpose**: Use for complex multi-step tasks
 
 ### Skills
-- **backend-api-test** skill: Use when writing or modifying tests in `tests/backend` directory with pytest and FastAPI TestClient
+- **backend-api-test**: Use when writing or modifying tests in `tests/backend/`
+- **saas-redesign**: Use to redesign the app UI into a SaaS-style vertical sidebar layout
 
 ### MCP Tools
 - **ALWAYS use GitHub MCP tools** (`mcp__github__*`) for ALL GitHub operations
-  - Exception: Local branches only - use `git checkout -b` instead of `mcp__github__create_branch`
+  - Exception: Local branches — use `git checkout -b` instead of `mcp__github__create_branch`
 - **ALWAYS use Playwright MCP tools** (`mcp__playwright__*`) for browser testing
-  - Test against: `http://localhost:3000` (frontend), `http://localhost:8001` (API)
+  - Frontend: `http://localhost:3000`, API: `http://localhost:8001`
 
-## Stack
-- **Frontend**: Vue 3 + Composition API + Vite (port 3000)
-- **Backend**: Python FastAPI (port 8001)
-- **Data**: JSON files in `server/data/` loaded via `server/mock_data.py`
-
-## Quick Start
+## Commands
 
 ```bash
-# Backend
-cd server
-uv run python main.py
+# Backend (port 8001)
+cd server && uv run python main.py
 
-# Frontend
-cd client
-npm install && npm run dev
+# Frontend (port 3000)
+cd client && npm run dev
+
+# All backend tests
+cd tests && uv run pytest backend/ -v
+
+# Single test file
+cd tests && uv run pytest backend/test_inventory.py -v
+
+# Single test by name
+cd tests && uv run pytest backend/test_dashboard.py::TestDashboardEndpoints::test_name -v
+
+# Frontend production build
+cd client && npm run build
 ```
 
-## Key Patterns
+No linter is configured in either project. Scripts in `scripts/` only work on macOS/Linux — on Windows run each server manually.
 
-**Filter System**: 4 filters (Time Period, Warehouse, Category, Order Status) apply to all data via query params
-**Data Flow**: Vue filters → `client/src/api.js` → FastAPI → In-memory filtering → Pydantic validation → Computed properties
-**Reactivity**: Raw data in refs (`allOrders`, `inventoryItems`), derived data in computed properties
+## Architecture
+
+**Data flow:** `server/data/*.json` → loaded at startup into module-level Python lists in `server/mock_data.py` → filtered in `server/main.py` → Pydantic-validated response → Axios in `client/src/api.js` → Vue composables/views.
+
+Data is in-memory only — a server restart reloads from JSON files. There is no persistence, ORM, or migration.
+
+**App shell layout:** `App.vue` renders `.app-shell` (flex row). `Sidebar.vue` is fixed at 240px left; `.content-area` fills the remainder with `margin-left: 240px`. `FilterBar` sits at `top: 0` (sticky) inside `.content-area`, and `<router-view>` renders inside `.content-body` below it.
+
+**Sidebar** (`client/src/components/Sidebar.vue`): handles navigation (6 routes), language toggle (EN ↔ JA via `useI18n`), and the user footer (avatar, name, tasks badge). It emits `show-profile-details` and `show-tasks` up to `App.vue`. `ProfileMenu` and `LanguageSwitcher` are no longer mounted in the app shell.
+
+**Filter state** lives as 4 module-level `ref()`s in `client/src/composables/useFilters.js` (singleton pattern, no Vuex/Pinia). Every component calling `useFilters()` shares the same refs. `getCurrentFilters()` maps internal names to API params (`selectedLocation` → `warehouse`, `selectedPeriod` → `month`). The API client omits params whose value is `"all"` or falsy.
+
+**Vue component style:** All files use `export default { name, components, setup() { return {...} } }` — traditional Composition API, NOT `<script setup>`. Explicit `return {}` is required in every `setup()`. Do not introduce `<script setup>`.
+
+**Global CSS** is defined in the unscoped `<style>` block of `client/src/App.vue`. This is the design system — `.card`, `.badge`, `.stat-card`, `.table-container`, etc. Component `<style scoped>` blocks add overrides only.
+
+**Internationalization:** `client/src/composables/useI18n.js` handles English/Japanese switching (persisted to `localStorage`). Currency auto-switches: USD default, JPY when locale is `ja` (rate hardcoded at 150:1 in `client/src/utils/currency.js`).
+
+**Charts:** Custom SVG — no charting library.
+
+**Mock auth:** `useAuth.js` has `isAuthenticated = ref(true)` always. No real login/logout flow.
 
 ## API Endpoints
-- `GET /api/inventory` - Filters: warehouse, category
-- `GET /api/orders` - Filters: warehouse, category, status, month
-- `GET /api/dashboard/summary` - All filters
-- `GET /api/demand`, `/api/backlog` - No filters
-- `GET /api/spending/*` - Summary, monthly, categories, transactions
 
-## Common Issues
-1. Use unique keys in v-for (not `index`) - use `sku`, `month`, etc.
-2. Validate dates before `.getMonth()` calls
-3. Update Pydantic models when changing JSON data structure
-4. Inventory filters don't support month (no time dimension)
-5. Revenue goals: $800K/month single, $9.6M YTD all months
+| Endpoint | Filters supported |
+|----------|------------------|
+| `GET /api/inventory` | `warehouse`, `category` |
+| `GET /api/inventory/{item_id}` | — |
+| `GET /api/orders` | `warehouse`, `category`, `status`, `month` |
+| `GET /api/orders/{order_id}` | — |
+| `GET /api/dashboard/summary` | `warehouse`, `category`, `status`, `month` |
+| `GET /api/demand` | none |
+| `GET /api/backlog` | none |
+| `GET /api/spending/summary` | none |
+| `GET /api/spending/monthly` | none |
+| `GET /api/spending/categories` | none |
+| `GET /api/spending/transactions` | none |
+| `GET /api/reports/quarterly` | none |
+| `GET /api/reports/monthly-trends` | none |
 
-## File Locations
-- Views: `client/src/views/*.vue`
-- API Client: `client/src/api.js`
-- Backend: `server/main.py`, `server/mock_data.py`
-- Data: `server/data/*.json`
-- Styles: `client/src/App.vue`
+**Month filter** uses substring match on ISO datetime strings (`2025-01` in `2025-01-08T10:19:00`). Quarter values like `Q1-2025` expand via `QUARTER_MAP` in `main.py`. Inventory accepts only `warehouse` and `category` — no `month` or `status`.
 
-## Design System
-- Colors: Slate/gray (#0f172a, #64748b, #e2e8f0)
-- Status: green/blue/yellow/red
-- Charts: Custom SVG, CSS Grid for layouts
+**Unimplemented endpoints** referenced in `api.js` but not in `main.py`: `/api/tasks` (CRUD) and `/api/purchase-orders`. These will 404 at runtime.
+
+## Key Constraints
+
+- Inventory filters don't support `month` (no time dimension on inventory data)
+- `server/data/purchase_orders.json` contains only `[]`
+- `client/src/views/Backlog.vue` exists but has no router entry — it's unreachable via navigation
+- Revenue goals: $800K/month single, $9.6M YTD all months
 - No emojis in UI
+- Use unique keys in `v-for` (not index) — use `sku`, `month`, etc.
+- Validate dates before calling `.getMonth()`
+- Update Pydantic models in `server/main.py` when changing JSON data structure
+
+## Design Tokens
+
+**Content area** (from `App.vue` global CSS):
+
+| Token | Value |
+|-------|-------|
+| Page bg | `#f8fafc` |
+| Card bg | `#ffffff` |
+| Text primary | `#0f172a` |
+| Text secondary | `#64748b` |
+| Border | `#e2e8f0` |
+| Accent/active | `#2563eb` |
+| Success | `#059669` |
+| Warning | `#ea580c` |
+| Danger | `#dc2626` |
+
+**Sidebar** (from `Sidebar.vue` scoped CSS):
+
+| Token | Value |
+|-------|-------|
+| Sidebar bg | `#1e293b` |
+| Hover bg | `#334155` |
+| Active bg | `rgba(37,99,235,0.15)` |
+| Active border | `3px solid #2563eb` |
+| Text muted | `#94a3b8` |
+| Text default | `#cbd5e1` |
+| Text active | `#ffffff` |
+
+## Test Structure
+
+55 tests across 3 files in `tests/backend/`, all class-based (`class TestXxx`). `conftest.py` adds `server/` to `sys.path` and provides a `client` fixture (`TestClient(app)`). Config in `tests/pytest.ini`: `testpaths = backend`, `asyncio_mode = auto`.
